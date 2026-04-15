@@ -66,6 +66,8 @@ function app() {
     },
     setTheme(theme) {
       if (theme === "dynamic") {
+        this.currentTheme = "dynamic";
+        localStorage.setItem("theme", "dynamic");
         if (window.Android) {
           Android.getDynamicColors();
         }
@@ -319,3 +321,48 @@ function app() {
     }
   };
 }
+
+// Global functions exposed for Android WebView JavaScript interface
+// These functions can be called from MainActivity.java
+
+window.importNotes = function(jsonString) {
+  try {
+    const importedNotes = JSON.parse(jsonString);
+    // Get the Alpine component instance from the body element
+    const alpineData = Alpine.$data(document.body);
+    if (alpineData) {
+      // Extract unique categories from imported notes
+      const categories = new Set();
+      importedNotes.forEach(note => {
+        if (note.category) {
+          categories.add(note.category);
+        }
+      });
+
+      // Merge with existing categories (avoid duplicates)
+      const existingCategories = new Set(alpineData.noteCategories);
+      categories.forEach(cat => existingCategories.add(cat));
+
+      alpineData.noteCategories = Array.from(existingCategories);
+      alpineData.notes = importedNotes;
+      alpineData.saveData();
+    }
+  } catch (err) {
+    console.error("Import failed:", err);
+  }
+};
+
+window.setAndroidColors = function(bg, text, border, button, buttonHover, inputBg) {
+  // Map Material You colors to CSS custom properties following design guidelines
+  // Backgrounds use neutral tones, accents use primary colors
+  document.documentElement.style.setProperty("--bg", bg);
+  document.documentElement.style.setProperty("--text", text);
+  document.documentElement.style.setProperty("--border", border);
+  document.documentElement.style.setProperty("--button", button);
+  document.documentElement.style.setProperty("--button-hover", buttonHover);
+  document.documentElement.style.setProperty("--input-bg", inputBg);
+  document.documentElement.style.setProperty("--input-border", border);
+  document.documentElement.style.setProperty("--input-text", text);
+  // Mark this theme as dynamic
+  document.documentElement.setAttribute("data-theme", "dynamic");
+};

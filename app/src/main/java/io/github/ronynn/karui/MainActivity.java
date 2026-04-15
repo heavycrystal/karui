@@ -51,8 +51,6 @@ protected void onCreate(Bundle savedInstanceState) {
     webSettings.setDomStorageEnabled(true);
     webSettings.setAllowFileAccess(true);
     webSettings.setAllowContentAccess(true);
-    webSettings.setAllowFileAccessFromFileURLs(true);
-    webSettings.setAllowUniversalAccessFromFileURLs(true);
 
     CookieManager cookieManager = CookieManager.getInstance();
     cookieManager.setAcceptCookie(true);
@@ -80,17 +78,19 @@ protected void onCreate(Bundle savedInstanceState) {
             splashScreen.setVisibility(View.GONE);
             mWebView.setVisibility(View.VISIBLE);
 
-            // If running on Android 12+ (API 31), retrieve dynamic colors and pass them to JavaScript.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                int color1 = getColor(android.R.color.system_accent1_100);
-                int color2 = getColor(android.R.color.system_accent2_100);
-                int color3 = getColor(android.R.color.system_accent3_100);
-                String hex1 = String.format("#%06X", (0xFFFFFF & color1));
-                String hex2 = String.format("#%06X", (0xFFFFFF & color2));
-                String hex3 = String.format("#%06X", (0xFFFFFF & color3));
-                String jsCode = "setAndroidColors('" + hex1 + "', '" + hex2 + "', '" + hex3 + "')";
-                mWebView.evaluateJavascript(jsCode, null);
-            }
+            // Only apply dynamic colors if user has selected "dynamic" theme
+            // Check localStorage for theme preference via JavaScript
+            mWebView.evaluateJavascript(
+                "(function() { " +
+                "  var theme = localStorage.getItem('theme'); " +
+                "  return theme === 'dynamic' ? 'true' : 'false'; " +
+                "})()",
+                value -> {
+                    if ("true".equals(value)) {
+                        applyDynamicColors();
+                    }
+                }
+            );
         }
     });
 
@@ -104,11 +104,9 @@ protected void onCreate(Bundle savedInstanceState) {
             if (data != null) {
                 Uri uri = data.getData();
                 if (uri != null && pendingFileData != null) {
-                    try {
-                        OutputStream outputStream = getContentResolver().openOutputStream(uri);
+                    try (OutputStream outputStream = getContentResolver().openOutputStream(uri)) {
                         if (outputStream != null) {
                             outputStream.write(pendingFileData.getBytes());
-                            outputStream.close();
                         }
                     } catch (IOException e) {
                         e.printStackTrace();
@@ -119,21 +117,17 @@ protected void onCreate(Bundle savedInstanceState) {
             if (data != null) {
                 Uri uri = data.getData();
                 if (uri != null) {
-                    try {
-                        InputStream inputStream = getContentResolver().openInputStream(uri);
-                        BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream));
+                    try (InputStream inputStream = getContentResolver().openInputStream(uri);
+                         BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream))) {
                         StringBuilder sb = new StringBuilder();
                         String line;
                         while ((line = reader.readLine()) != null) {
                             sb.append(line);
                         }
-                        reader.close();
                         String jsonContent = sb.toString();
-                        // Inject JavaScript to update the Alpine.js app:
-                        // It sets the notes array and calls saveData().
-                        String jsCode = "var imp = JSON.parse(" + JSONObject.quote(jsonContent) + ");" +
-                                "document.querySelector('[x-data]').__x.$data.notes = imp;" +
-                                "document.querySelector('[x-data]').__x.$data.saveData();";
+                        // Call the global importNotes function exposed by main.js
+                        String jsCode = "if (window.importNotes) { window.importNotes(" +
+                                JSONObject.quote(jsonContent) + "); }";
                         mWebView.evaluateJavascript(jsCode, null);
                     } catch (IOException e) {
                         e.printStackTrace();
@@ -144,11 +138,42 @@ protected void onCreate(Bundle savedInstanceState) {
     }
 
     @Override
+    @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (mWebView.canGoBack()) {
             mWebView.goBack();
         } else {
             super.onBackPressed();
+        }
+    }
+
+    /**
+     * Applies Android 12+ dynamic colors to the WebView.
+     * Safe to call from any thread - automatically posts to UI thread if needed.
+     */
+    private void applyDynamicColors() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Get Material You colors using proper semantic tokens
+            // Light mode implementation (terminal-style app uses light theme)
+            int background = getColor(android.R.color.system_neutral1_50);      // Light neutral bg
+            int text = getColor(android.R.color.system_neutral1_900);           // Dark text
+            int border = getColor(android.R.color.system_neutral2_500);         // Mid-tone border
+            int buttonAccent = getColor(android.R.color.system_accent1_500);    // Primary accent
+            int buttonHover = getColor(android.R.color.system_accent1_600);     // Darker accent
+            int inputBg = getColor(android.R.color.system_neutral1_100);        // Slightly darker than bg
+
+            // Convert to hex
+            String hexBg = String.format("#%06X", (0xFFFFFF & background));
+            String hexText = String.format("#%06X", (0xFFFFFF & text));
+            String hexBorder = String.format("#%06X", (0xFFFFFF & border));
+            String hexButton = String.format("#%06X", (0xFFFFFF & buttonAccent));
+            String hexButtonHover = String.format("#%06X", (0xFFFFFF & buttonHover));
+            String hexInputBg = String.format("#%06X", (0xFFFFFF & inputBg));
+
+            final String jsCode = "if (window.setAndroidColors) { window.setAndroidColors(" +
+                    "'" + hexBg + "', '" + hexText + "', '" + hexBorder + "', " +
+                    "'" + hexButton + "', '" + hexButtonHover + "', '" + hexInputBg + "'); }";
+            runOnUiThread(() -> mWebView.evaluateJavascript(jsCode, null));
         }
     }
 
@@ -177,21 +202,7 @@ protected void onCreate(Bundle savedInstanceState) {
 
         @JavascriptInterface
         public void getDynamicColors() {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                int color1 = getColor(android.R.color.system_accent1_100);
-                int color2 = getColor(android.R.color.system_accent2_100);
-                int color3 = getColor(android.R.color.system_accent3_100);
-                String hex1 = String.format("#%06X", (0xFFFFFF & color1));
-                String hex2 = String.format("#%06X", (0xFFFFFF & color2));
-                String hex3 = String.format("#%06X", (0xFFFFFF & color3));
-                final String jsCode = "setAndroidColors('" + hex1 + "', '" + hex2 + "', '" + hex3 + "')";
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        mWebView.evaluateJavascript(jsCode, null);
-                    }
-                });
-            }
+            applyDynamicColors();
         }
     }
 }
